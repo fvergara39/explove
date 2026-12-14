@@ -107,6 +107,9 @@ select.sort{padding:8px 10px;border-radius:12px;border:1px solid var(--line);bac
 .card .m{color:var(--muted);font-size:14px;margin:0 0 10px;overflow-wrap:anywhere}
 .linksbox{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px;margin:14px 0}
 .linksbox h3{font:700 17px var(--display);margin:0 0 4px}
+.subitems-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.subitems-head h3{margin:0}
+.subitems-head .btn{padding:7px 10px;font-size:14px}
 .linksbox li a{overflow-wrap:anywhere;min-width:0}
 .linksbox .lrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .linksbox .lrow input{flex:1 1 160px;min-width:0;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
@@ -363,6 +366,7 @@ function wireRateEdit(root,initial,onChange){
   return v=>{cur=Number(v)||0;paint();};
 }
 function ratingsOf(it){const r=it.ratings||{};const out={};for(const k in r){const x=r[k];if(x&&(x.s>0||x.c))out[k]=x;}return out;}
+function childrenOf(id){return [...items.values()].filter(it=>it.parentId===id).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));}
 function reviewedByMe(it){return !!(it&&ratingsOf(it)[me]);}
 function avgOf(it){if(!reviewedByMe(it))return null;const r=Object.values(ratingsOf(it)).filter(x=>x.s>0);return r.length?r.reduce((a,b)=>a+b.s,0)/r.length:null;}
 function orderedUsers(){return Object.entries(users).sort((a,b)=>(a[1].firstSeen||0)-(b[1].firstSeen||0)).map(e=>e[0]);}
@@ -705,7 +709,7 @@ function rrowHTML(id,r){
 }
 function renderList(v){
   const st=ui[tab], K=KINDS[tab];
-  let arr=[...items.values()].filter(it=>it.kind===tab);
+  let arr=[...items.values()].filter(it=>it.kind===tab&&!it.parentId);
   const total=arr.length;
   if(st.q){const q=st.q.toLowerCase();arr=arr.filter(it=>(it.title+" "+metaLine(it)+" "+(it.notes||"")).toLowerCase().includes(q));}
   if(st.status!=="all") arr=arr.filter(it=>(it.status||"todo")===st.status);
@@ -727,13 +731,14 @@ function renderList(v){
   else if(!arr.length) h+='<div class="empty"><strong>Nothing matches</strong>Try a different search or filter.</div>';
   else h+='<div class="list">'+arr.map(it=>{
       const r=ratingsOf(it), done=(it.status||"todo")==="done";
+      const childCount=childrenOf(it.id).length;
       const raters=Object.keys(r).filter(x=>x!==me);
       let rows=rrowHTML(me,r[me]);
       if(raters.length&&!r[me]) rows+='<div class="rrow">'+imgTag(raters[0])+'<span class="none">'+esc(namesList(raters))+(raters.length===1?' has':' have')+' reviewed it. Add yours to see '+(raters.length===1?'it':'them')+'</span></div>';
       else rows+=raters.slice(0,3).map(id=>rrowHTML(id,r[id])).join("")+(raters.length>3?'<div class="rrow"><span class="none">+'+(raters.length-3)+' more</span></div>':'');
       if(few) rows+=ppl.filter(id=>id!==me&&!r[id]).map(id=>rrowHTML(id,null)).join("");
       return '<button class="card" data-id="'+esc(it.id)+'"><p class="t">'+esc(it.title)+'<span class="status'+(done?' done':'')+'">'+(done?K.done:K.todo)+'</span></p>'+
-        '<p class="m">'+esc(metaLine(it))+'</p>'+(K.photos?cardThumbs(it.id):'')+rows+'</button>';
+        '<p class="m">'+esc(metaLine(it))+'</p>'+(childCount?'<p class="m">'+childCount+' sub-item'+(childCount===1?'':'s')+'</p>':'')+(K.photos?cardThumbs(it.id):'')+rows+'</button>';
     }).join("")+'</div>';
   v.innerHTML=h;
   v.querySelector(".add-item").addEventListener("click",()=>openForm(tab,null));
@@ -943,9 +948,13 @@ function openNotifs(){
 function openItem(id){
   const it=items.get(id); if(!it) return;
   const K=KINDS[it.kind], r=ratingsOf(it), mine=r[me]||{s:0,c:""};
+  const children=childrenOf(id), parent=it.parentId&&items.get(it.parentId);
   const done=(it.status||"todo")==="done";
   let h='<div class="shead"><div><h2 id="sheetTitle">'+esc(it.title)+'</h2><p class="muted" style="margin:0">'+esc(metaLine(it)||K.one)+'<span class="status'+(done?' done':'')+'">'+(done?K.done:K.todo)+'</span></p></div><button class="x" data-close aria-label="Close">×</button></div>';
+  if(parent) h+='<p class="muted small" style="margin:0 0 10px">Part of <button type="button" class="link" id="parentItem" style="border:0;background:none;padding:0">'+esc(parent.title)+'</button></p>';
   if(it.notes) h+='<p style="white-space:pre-wrap">'+esc(it.notes)+'</p>';
+  if(!it.parentId) h+='<div class="linksbox"><div class="subitems-head"><h3>Sub-items</h3><button type="button" class="btn ghost" id="addSubItem">+ Add sub-item</button></div>'+
+    (children.length?'<ul class="toplist">'+children.map(child=>'<li><button type="button" data-subitem="'+esc(child.id)+'">'+esc(child.title)+(metaLine(child)?'<span class="muted small" style="display:block">'+esc(metaLine(child))+'</span>':'')+'</button><span class="status'+((child.status||"todo")==="done"?' done':'')+'">'+((child.status||"todo")==="done"?KINDS[child.kind].done:KINDS[child.kind].todo)+'</span></li>').join("")+'</ul>':'<p class="muted small" style="margin:0">No sub-items yet.</p>')+'</div>';
   h+='<div class="linksbox"><h3>'+VISIT_LABEL[it.kind]+'</h3><ul class="toplist" id="visitList"></ul><div class="lrow"><input id="visitDate" type="date" aria-label="Date"><button type="button" class="btn" id="visitAdd">Add date</button></div></div>';
   h+='<div class="linksbox"><h3>Links</h3><ul class="toplist" id="linkList"></ul><div class="lrow"><input id="linkUrl" type="url" inputmode="url" placeholder="Paste a link"><input id="linkLabel" type="text" maxlength="80" placeholder="Name (optional)"><button type="button" class="btn" id="linkAdd">Add</button></div><p class="err small" id="linkErr" style="margin:6px 0 0"></p></div>';
   if(K.geo){
@@ -974,6 +983,11 @@ function openItem(id){
   openSheet(h,"var("+K.color+")");
   const s=$("#sheet");
   s.dataset.item=id;
+  const parentButton=s.querySelector("#parentItem");
+  if(parentButton) parentButton.addEventListener("click",()=>openItem(parent.id));
+  const addSubItem=s.querySelector("#addSubItem");
+  if(addSubItem) addSubItem.addEventListener("click",()=>openForm(it.kind,null,it.id));
+  s.querySelectorAll("[data-subitem]").forEach(b=>b.addEventListener("click",()=>openItem(b.dataset.subitem)));
   wireReactions(s,id);
   setupVisits(id,s);
   setupLinks(id,s);
@@ -992,8 +1006,11 @@ function openItem(id){
     if(!done) upd["visits/"+push(ref(rdb,"items")).key]={date:today(),by:me,at:Date.now()};
     if(await write(()=>update(ref(rdb,"items/"+id),upd))){ toast(done?"Moved back to the list":"Saved with today\'s date"); closeSheet(); }});
   s.querySelector("#editItem").addEventListener("click",()=>openForm(it.kind,it));
-  s.querySelector("#delItem").addEventListener("click",async()=>{if(!confirm("Delete \""+it.title+"\" and all its ratings? This can't be undone."))return;
-    if(await write(()=>update(ref(rdb),{["items/"+id]:null,["photos/"+id]:null,["thumbs/"+id]:null}))){toast("Deleted");closeSheet();}});
+  s.querySelector("#delItem").addEventListener("click",async()=>{const descendants=childrenOf(id), suffix=descendants.length?" and its "+descendants.length+" sub-item"+(descendants.length===1?"":"s"):"";
+    if(!confirm("Delete \""+it.title+"\""+suffix+" and all associated ratings? This can't be undone."))return;
+    const upd={["items/"+id]:null,["photos/"+id]:null,["thumbs/"+id]:null};
+    for(const child of descendants){upd["items/"+child.id]=null;upd["photos/"+child.id]=null;upd["thumbs/"+child.id]=null;}
+    if(await write(()=>update(ref(rdb),upd))){toast("Deleted");closeSheet();}});
 }
 
 /* ---------- visit dates ---------- */
@@ -1116,10 +1133,11 @@ function setupPhotos(id,s){
 }
 
 /* ---------- add / edit form ---------- */
-function openForm(kind,it){
+function openForm(kind,it,parentId){
   const K=KINDS[kind], isNew=!it; it=it||{status:"todo"};
+  parentId=it.parentId||parentId||null;
   const f=(name,label,type,ph,extra)=>'<label class="field"><span>'+label+'</span><input name="'+name+'" type="'+(type||"text")+'" value="'+esc(it[name]??"")+'" placeholder="'+esc(ph||"")+'"'+(extra||"")+'></label>';
-  let h='<div class="shead"><h2 id="sheetTitle">'+(isNew?"Add "+(/^[aeiou]/.test(K.one)?"an ":"a ")+K.one:"Edit "+K.one)+'</h2><button class="x" data-close aria-label="Close">×</button></div><form id="itemForm" novalidate>';
+  let h='<div class="shead"><h2 id="sheetTitle">'+(isNew?(parentId?"Add sub-item":"Add "+(/^[aeiou]/.test(K.one)?"an ":"a ")+K.one):"Edit "+K.one)+'</h2><button class="x" data-close aria-label="Close">×</button></div><form id="itemForm" novalidate>';
   h+=f("title",kind==="movie"?"Title":"Name","text",kind==="movie"?"e.g. Perfect Days":kind==="restaurant"?"e.g. Trattoria da Maria":kind==="activity"?"e.g. Snowboard":kind==="recipe"?"e.g. Pesto genovese":"e.g. Portofino"," required autofocus maxlength=\"200\"");
   if(kind==="movie") h+='<div class="row2">'+f("year","Year","number","2023",' inputmode="numeric" min="1880" max="2100"')+f("genre","Genre","text","Drama")+'</div><div class="row2">'+f("director","Director","text","")+f("where","Where to watch","text","Netflix, cinema...")+'</div>';
   if(kind==="restaurant") h+='<div class="row2">'+f("cuisine","Cuisine","text","Ligurian")+'<label class="field"><span>Price</span><select name="price">'+["","€","€€","€€€","€€€€"].map(p=>'<option'+(it.price===p?' selected':'')+' value="'+p+'">'+(p||"Not set")+'</option>').join("")+'</select></label></div>'+f("area","Area or address","text","Genova, Centro storico");
@@ -1138,7 +1156,7 @@ function openForm(kind,it){
   }
   h+='<label class="field"><span>Notes</span><textarea name="notes" maxlength="2000" placeholder="Who recommended it, what to order, best time to go...">'+esc(it.notes||"")+'</textarea></label>';
   if(isNew) h+='<div class="field"><span>Your rating (optional)</span>'+rateEditHTML()+'<textarea name="mycomment" maxlength="2000" placeholder="Your comment" style="width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);min-height:70px"></textarea></div>';
-  h+='<p class="err small" id="formErr"></p><div class="actions"><button class="btn primary" type="submit">'+(isNew?"Add "+K.one:"Save changes")+'</button><button class="btn ghost" type="button" data-close>Cancel</button></div></form>';
+  h+='<p class="err small" id="formErr"></p><div class="actions"><button class="btn primary" type="submit">'+(isNew?(parentId?"Add sub-item":"Add "+K.one):"Save changes")+'</button><button class="btn ghost" type="button" data-close>Cancel</button></div></form>';
   if(sheetMap){sheetMap.remove();sheetMap=null;}
   openSheet(h,"var("+K.color+")");
   const s=$("#sheet"), form=s.querySelector("#itemForm");
@@ -1195,6 +1213,7 @@ function openForm(kind,it){
     const fd=new FormData(form), get=k=>(fd.get(k)||"").toString().trim();
     const title=get("title"); if(!title){s.querySelector("#formErr").textContent="Add a "+(kind==="movie"?"title":"name")+" first.";form.title.focus();return;}
     const data={kind,title,status:get("status")||"todo",notes:get("notes"),updatedAt:Date.now()};
+    if(parentId) data.parentId=parentId;
     if(kind==="movie"){data.year=get("year");data.genre=get("genre");data.director=get("director");data.where=get("where");}
     if(kind==="restaurant"){data.cuisine=get("cuisine");data.price=get("price");data.area=get("area");}
     if(kind==="place"){data.type=get("type");data.area=get("area");}
