@@ -97,8 +97,12 @@ nav.tabs button[aria-selected="true"]{color:var(--tab,var(--ink));background:var
 .seg{display:inline-flex;background:var(--surface2);border-radius:12px;padding:3px}
 .seg button{border:0;background:none;padding:6px 10px;border-radius:9px;font-size:14px;font-weight:600;color:var(--muted)}
 .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
-select.sort{padding:8px 10px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:14px}
+select.sort,#tagView{max-width:100%;padding:8px 10px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:14px}
 
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px;color:var(--sec);font-size:14px;overflow-wrap:anywhere}
+.tags button{padding:6px 10px;background:var(--surface2);border:1px solid transparent;border-radius:99px;color:var(--ink)}
+.tags button[aria-pressed="true"]{border-color:var(--sec);color:var(--sec)}
+.tagGroup{overflow-wrap:anywhere;color:var(--sec)}
 .list{display:grid;gap:10px;grid-template-columns:1fr}
 @media (min-width:760px){.list{grid-template-columns:1fr 1fr}}
 .card{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--sec);border-radius:14px;padding:14px 14px 12px;text-align:left;width:100%;display:block;min-width:0}
@@ -322,7 +326,7 @@ const PERSON_COLORS = ["#D9480F","#1971C2","#2B8A3E","#AE3EC9","#C2255C","#0C859
 
 /* ---------- state ---------- */
 let me=null, items=new Map(), users={}, appTitle=localStorageGet("title")||DEFAULT_TITLE, editingTitle=false, tab="movie";
-const ui={ movie:{q:"",status:"all",sort:"recent"}, restaurant:{q:"",status:"all",sort:"recent"}, place:{q:"",status:"all",sort:"recent"}, activity:{q:"",status:"all",sort:"recent"}, recipe:{q:"",status:"all",sort:"recent"}, map:{restaurant:true,place:true} };
+const ui={ movie:{q:"",status:"all",sort:"recent",tag:""}, restaurant:{q:"",status:"all",sort:"recent",tag:""}, place:{q:"",status:"all",sort:"recent",tag:""}, activity:{q:"",status:"all",sort:"recent",tag:""}, recipe:{q:"",status:"all",sort:"recent",tag:""}, map:{restaurant:true,place:true} };
 let unsubs=[], seenAt=null;
 
 /* ---------- helpers ---------- */
@@ -707,11 +711,52 @@ function rrowHTML(id,r){
   if(!r) return '<div class="rrow">'+imgTag(id)+'<span class="none">'+(id===me?"You haven't rated it yet":esc(nameOf(id))+" hasn't rated it yet")+'</span></div>';
   return '<div class="rrow">'+imgTag(id)+(r.s>0?starsHTML(r.s):'')+(r.c?'<span class="c">'+esc(r.c)+'</span>':'')+'</div>';
 }
+const TAG_PRESETS={
+  movie:["comedy","thriller","sci-fi","animation","documentary","classic","family-night","rewatch"],
+  restaurant:["brunch","pizza","sushi","vegetarian","fine-dining","takeaway","terrace","date-night"],
+  place:["beach","museum","park","viewpoint","historic","day-trip","hidden-gem","free-entry"],
+  recipe:["quick","one-pot","vegetarian","vegan","gluten-free","meal-prep","dessert","comfort-food"],
+  activity:["outdoors","indoors","sport","creative","family","date-night","weekend","free"]
+};
+function parseTags(value){
+  const tags=value.normalize("NFC").toLowerCase().split(/[\s,#]+/u).filter(Boolean);
+  return [...new Set(tags)];
+}
+function itemTags(it){
+  return Array.isArray(it.tags)?parseTags(it.tags.join(" ")):[];
+}
+function tagLine(it){
+  return itemTags(it).map(t=>"#"+t).join(" ");
+}
+function tagsHTML(it){
+  const line=tagLine(it);
+  return line?'<div class="tags">'+esc(line)+'</div>':"";
+}
+// Map keys include # so custom tags never collide with the view options.
+function groupByTag(list){
+  const groups=new Map();
+  for(const it of list){
+    const tags=itemTags(it);
+    for(const key of tags.length?tags.map(t=>"#"+t):["Untagged"]){
+      if(!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(it);
+    }
+  }
+  return new Map([...groups].sort(([a],[b])=>a.localeCompare(b)));
+}
 function renderList(v){
   const st=ui[tab], K=KINDS[tab];
   let arr=[...items.values()].filter(it=>it.kind===tab&&!it.parentId);
   const total=arr.length;
-  if(st.q){const q=st.q.toLowerCase();arr=arr.filter(it=>(it.title+" "+metaLine(it)+" "+(it.notes||"")).toLowerCase().includes(q));}
+  const groups=groupByTag(arr);
+  if(st.tag&&st.tag!=="group"){
+    if(groups.has(st.tag)) arr=groups.get(st.tag);
+    else st.tag="";
+  }
+  if(st.q){
+    const q=st.q.trim().normalize().toLowerCase();
+    arr=arr.filter(it=>(it.title+" "+metaLine(it)+" "+(it.notes||"")+" "+tagLine(it)).normalize().toLowerCase().includes(q));
+  }
   if(st.status!=="all") arr=arr.filter(it=>(it.status||"todo")===st.status);
   const byRecent=(a,b)=>(b.createdAt||0)-(a.createdAt||0);
   if(st.sort==="recent") arr.sort(byRecent);
@@ -727,9 +772,13 @@ function renderList(v){
     '<div class="seg" role="group" aria-label="Filter">'+[["all","All"],["todo",K.todo],["done",K.done]].map(([k,l])=>'<button data-status="'+k+'" aria-pressed="'+(st.status===k)+'">'+l+'</button>').join("")+'</div></div>'+
     '<div class="toolbar"><input class="search" type="search" placeholder="Search '+K.label.toLowerCase()+'" value="'+esc(st.q)+'" aria-label="Search">'+
     '<select class="sort" aria-label="Sort"><option value="recent">Newest first</option><option value="top">Highest rated</option><option value="unrated">Not rated by me</option><option value="last">Most recently done</option><option value="az">A to Z</option></select></div>';
+  if(total) h+='<div class="toolbar"><select id="tagView" aria-label="Group or filter by hashtag">'+
+    '<option value="">All '+K.label.toLowerCase()+'</option><option value="group">Group by hashtag</option>'+
+    [...groups].map(([key,list])=>'<option value="'+esc(key)+'">'+esc(key)+' ('+list.length+')</option>').join("")+'</select></div>';
   if(!total) h+='<div class="empty"><strong>No '+K.label.toLowerCase()+' yet</strong>Add the first '+K.one+' with the button beside the heading. Everyone can rate it and leave a comment.</div>';
   else if(!arr.length) h+='<div class="empty"><strong>Nothing matches</strong>Try a different search or filter.</div>';
-  else h+='<div class="list">'+arr.map(it=>{
+  else {
+    const cards=list=>'<div class="list">'+list.map(it=>{
       const r=ratingsOf(it), done=(it.status||"todo")==="done";
       const childCount=childrenOf(it.id).length;
       const raters=Object.keys(r).filter(x=>x!==me);
@@ -738,9 +787,20 @@ function renderList(v){
       else rows+=raters.slice(0,3).map(id=>rrowHTML(id,r[id])).join("")+(raters.length>3?'<div class="rrow"><span class="none">+'+(raters.length-3)+' more</span></div>':'');
       if(few) rows+=ppl.filter(id=>id!==me&&!r[id]).map(id=>rrowHTML(id,null)).join("");
       return '<button class="card" data-id="'+esc(it.id)+'"><p class="t">'+esc(it.title)+'<span class="status'+(done?' done':'')+'">'+(done?K.done:K.todo)+'</span></p>'+
-        '<p class="m">'+esc(metaLine(it))+'</p>'+(childCount?'<p class="m">'+childCount+' sub-item'+(childCount===1?'':'s')+'</p>':'')+(K.photos?cardThumbs(it.id):'')+rows+'</button>';
+        '<p class="m">'+esc(metaLine(it))+'</p>'+tagsHTML(it)+(childCount?'<p class="m">'+childCount+' sub-item'+(childCount===1?'':'s')+'</p>':'')+(K.photos?cardThumbs(it.id):'')+rows+'</button>';
     }).join("")+'</div>';
+    if(st.tag==="group"){
+      for(const [key,list] of groupByTag(arr)){
+        h+='<h3 class="tagGroup">'+esc(key)+' ('+list.length+')</h3>'+cards(list);
+      }
+    } else h+=cards(arr);
+  }
   v.innerHTML=h;
+  const tagView=v.querySelector("#tagView");
+  if(tagView){
+    tagView.value=st.tag;
+    tagView.onchange=()=>{st.tag=tagView.value;renderList(v);};
+  }
   v.querySelector(".add-item").addEventListener("click",()=>openForm(tab,null));
   const imp=v.querySelector("#importOld"); if(imp) imp.onclick=importOld;
   v.querySelector(".sort").value=st.sort;
@@ -951,6 +1011,7 @@ function openItem(id){
   const children=childrenOf(id), parent=it.parentId&&items.get(it.parentId);
   const done=(it.status||"todo")==="done";
   let h='<div class="shead"><div><h2 id="sheetTitle">'+esc(it.title)+'</h2><p class="muted" style="margin:0">'+esc(metaLine(it)||K.one)+'<span class="status'+(done?' done':'')+'">'+(done?K.done:K.todo)+'</span></p></div><button class="x" data-close aria-label="Close">×</button></div>';
+  h+=tagsHTML(it);
   if(parent) h+='<p class="muted small" style="margin:0 0 10px">Part of <button type="button" class="link" id="parentItem" style="border:0;background:none;padding:0">'+esc(parent.title)+'</button></p>';
   if(it.notes) h+='<p style="white-space:pre-wrap">'+esc(it.notes)+'</p>';
   if(!it.parentId) h+='<div class="linksbox"><div class="subitems-head"><h3>Sub-items</h3><button type="button" class="btn ghost" id="addSubItem">+ Add sub-item</button></div>'+
@@ -1144,6 +1205,14 @@ function openForm(kind,it,parentId){
   if(kind==="place") h+='<div class="row2">'+f("type","Type","text","Beach, museum, hike...")+f("area","Area or address","text","Cinque Terre")+'</div>';
   if(kind==="activity") h+='<div class="row2">'+f("type","Category","text","Sport, art, course...")+f("area","Where","text","Prato Nevoso, at home...")+'</div>';
   if(kind==="recipe") h+='<div class="row2">'+f("type","Course","text","Primo, dessert...")+f("source","Source","text","Link, book, nonna...")+'</div>';
+  if(!parentId){
+    const presets=TAG_PRESETS[kind];
+    const existing=new Set([...items.values()].filter(x=>x.kind===kind&&!x.parentId).flatMap(itemTags));
+    const suggestions=[...presets,...[...existing].filter(t=>!presets.includes(t)).sort().slice(0,8)];
+    h+='<label class="field"><span>Hashtags</span><input name="tags" placeholder="#'+presets[0]+' #'+presets[1]+'" value="'+esc(tagLine(it))+'"></label>'+
+      '<p class="small muted">Separate tags with spaces or commas, or choose suggestions below.</p>'+
+      '<div class="tags">'+suggestions.map(t=>'<button type="button" data-tag="'+esc(t)+'">#'+esc(t)+'</button>').join("")+'</div>';
+  }
   h+='<label class="field"><span>Status</span><select name="status"><option value="todo"'+(it.status!=="done"?' selected':'')+'>'+K.todo+'</option><option value="done"'+(it.status==="done"?' selected':'')+'>'+K.done+'</option></select></label>';
   if(isNew) h+='<label class="field hidden" id="vdateField"><span>Date</span><input name="vdate" type="date" value="'+today()+'"></label>';
   if(K.geo){
@@ -1160,6 +1229,21 @@ function openForm(kind,it,parentId){
   if(sheetMap){sheetMap.remove();sheetMap=null;}
   openSheet(h,"var("+K.color+")");
   const s=$("#sheet"), form=s.querySelector("#itemForm");
+  if(!parentId){
+    const input=form.elements.namedItem("tags"), buttons=form.querySelectorAll("[data-tag]");
+    function syncTags(){
+      const tags=parseTags(input.value);
+      buttons.forEach(b=>b.setAttribute("aria-pressed",tags.includes(b.dataset.tag)));
+    }
+    input.oninput=syncTags;
+    buttons.forEach(b=>b.onclick=()=>{
+      const tags=new Set(parseTags(input.value)), tag=b.dataset.tag;
+      if(tags.has(tag)) tags.delete(tag); else tags.add(tag);
+      input.value=[...tags].map(t=>"#"+t).join(" ");
+      syncTags();
+    });
+    syncTags();
+  }
   if(isNew){ const vf=s.querySelector("#vdateField"); form.status.addEventListener("change",()=>vf.classList.toggle("hidden",form.status.value!=="done")); }
   let stars=0;
   wireRateEdit(s,0,v=>{stars=v;});
@@ -1218,6 +1302,15 @@ function openForm(kind,it,parentId){
     if(kind==="restaurant"){data.cuisine=get("cuisine");data.price=get("price");data.area=get("area");}
     if(kind==="place"){data.type=get("type");data.area=get("area");}
     if(kind==="activity"){data.type=get("type");data.area=get("area");}
+    if(!parentId){
+      const tags=parseTags(get("tags"));
+      if(tags.some(t=>!/^[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*$/u.test(t))){
+        s.querySelector("#formErr").textContent="Start hashtags with a letter or number. Use letters, numbers, hyphens and underscores.";
+        form.elements.namedItem("tags").focus();
+        return;
+      }
+      data.tags=tags.length?tags:null;
+    }
     if(kind==="recipe"){data.type=get("type");data.source=get("source");}
     if(K.geo){ if(form.loc.value.trim()&&!loc){s.querySelector("#formErr").textContent="Fix the location or remove it before saving.";return;} data.lat=loc?loc.lat:null;data.lng=loc?loc.lng:null; }
     const btn=form.querySelector("[type=submit]");btn.disabled=true;
